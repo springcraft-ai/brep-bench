@@ -1054,7 +1054,9 @@ pub fn build() -> Result<Brep, String> {
         ("roof.end", "roof.side"),
         ("roof.end", "roof.round"),
     ];
-    let roof = fillet(&roof, &rims, 0.4, "rim").map_err(e)?;
+    // TEST: rims rounded after the eaves, as the reference has them (EAVES_FIRST=1)
+    let eaves_first = std::env::var("EAVES_FIRST").is_ok();
+    let roof = if eaves_first { roof } else { fillet(&roof, &rims, 0.4, "rim").map_err(e)? };
     // the cargo box: its walls leaning 5° up to z = 13.77 and upright above, its back corners
     // rounded 1.285
     let cargo_at = |z: f64, w: f64, b: f64| {
@@ -1099,10 +1101,38 @@ pub fn build() -> Result<Brep, String> {
         6.,
         0.5,
     )?;
+    // TEST: the eaves by springrep's own fillet in place of eaves()
+    let house = {
+        let body = union(&house, &roof).map_err(e)?;
+        let under = springrep::pick::faces_named(&body, "roof.start");
+        let roofish = |f: springrep::topo::FaceId| {
+            body.face(f).names.iter().any(|n| n.feature == "roof" || n.feature == "rim")
+        };
+        let mut edges = Vec::new();
+        for id in body.edge_ids() {
+            let uses: Vec<_> = body.coedge_ids().filter(|&c| body.coedge(c).edge == id).collect();
+            let [cf, cg] = uses[..] else { continue };
+            let (f, g) = (body.coedge_face(cf), body.coedge_face(cg));
+            if (under.contains(&f) && !roofish(g)) || (under.contains(&g) && !roofish(f)) {
+                edges.push(id);
+            }
+        }
+        eprintln!("eave edges picked: {}", edges.len());
+        if let Ok(k) = std::env::var("ONE_EAVE") {
+            let k: usize = k.parse().unwrap();
+            edges = vec![edges[k]];
+        }
+        let body = springrep::blend::fillet_edges(&body, &edges, 0.75, "eave").map_err(|err| format!("the eaves' fillet: {}", e(err)))?;
+        if eaves_first {
+            fillet(&body, &rims, 0.4, "rim").map_err(|err| format!("the rims after the eaves: {}", e(err)))?
+        } else {
+            body
+        }
+    };
+    let _ = eaves;
     let mut stack = vec![
-        boat, house, roof, cargo, rod_holder, chimney, lip, ring, plate,
+        boat, house, cargo, rod_holder, chimney, lip, ring, plate,
     ];
-    stack.extend(eaves()?);
     for s in [1., -1.] {
         // a door's frame: 1.5 round the doorway, 0.3 proud of the wall
         let frame = DOOR_FRAME.map(|[a, b, c, d]| [a, s * b, c, d]);

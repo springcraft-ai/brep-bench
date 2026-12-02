@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 # a release, exactly: the scoreboard says which, and moving to another is a change made here
-springrep = "=2.2.0"
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "27ffe0e037bff049c7b3c6e80f3762690de1e837" }
 
 [profile.release]
 debug = 0
