@@ -1621,8 +1621,28 @@ fn hawse_rings() -> Result<Vec<Brep>, String> {
 /// A door's straight part, the half-spaces `planes` (its two jambs first, its lintel's fourth),
 /// below the plane through the lines where the jambs touch its arch, the cylinder of radius `r` about
 /// `centre` along `along`; and that cylinder, 8 long from `centre`.
+///
+/// The jambs are tangent to the arch, and `centre` and `along` are given only as nearly as they
+/// were measured: the axis is taken along both jambs' planes, and through the point nearest
+/// `centre` that lies `r` from both, so the cylinder touches each jamb along a line. Left as
+/// measured it misses them by a few ten-thousandths, and a sliver of a face that wide is left
+/// between the arch and each jamb.
 fn arched(mut planes: [[f64; 4]; 6], centre: V, along: V, r: f64) -> Result<(Brep, Brep), String> {
     let (c, a) = (Vec3::from_array(centre), Vec3::from_array(along));
+    let jamb = |k: usize| {
+        let [x, y, z, d] = planes[k];
+        let n = Vec3::new(x, y, z);
+        (n / n.norm(), d / n.norm())
+    };
+    let ((n0, d0), (n1, d1)) = (jamb(0), jamb(1));
+    let axis = n0.cross(n1);
+    let a = axis * (a.dot(axis).signum() / axis.norm());
+    // `c` moved in the plane of the two normals until it lies `r` inside each jamb
+    let (g0, g1) = (d0 - r - n0.dot(c), d1 - r - n1.dot(c));
+    let k = n0.dot(n1);
+    let det = 1. - k * k;
+    let c = c + n0 * ((g0 - k * g1) / det) + n1 * ((g1 - k * g0) / det);
+    let (centre, along) = (c.to_array(), a.to_array());
     let touch = |[x, y, z, d]: [f64; 4]| {
         let n = Vec3::new(x, y, z);
         c + n * ((d - n.dot(c)) / n.dot(n))
