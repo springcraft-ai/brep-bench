@@ -7,8 +7,8 @@ description = "The brep-bench runner for springrep: one springrep program per ca
 publish = false
 
 [dependencies]
-# Preview piecewise circular-section fillets (springrep#601).
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "aadcdb4fa51ec9251d42fb3d07db1da39074b1d1" }
+# Preview straight blends across openings (springrep#606).
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "dc02d0abaf5f41839c47a78344c64fe3ba7264e0" }
 
 [profile.release]
 debug = 0
