@@ -7,8 +7,8 @@ description = "The brep-bench runner for springrep: one springrep program per ca
 publish = false
 
 [dependencies]
-# a release, exactly: the scoreboard says which, and moving to another is a change made here
-springrep = "=2.3.0"
+# Preview the native loft and root fillets until they ship in a release.
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "f99b590f40f773bf1ba0ffa683e1b4d76f007666" }
 
 [profile.release]
 debug = 0

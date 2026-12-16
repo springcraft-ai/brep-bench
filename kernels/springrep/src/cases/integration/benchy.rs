@@ -1,9 +1,9 @@
 //! #3DBenchy, the tugboat: a likeness built from numbers measured off the reference (as
 //! cad-kernel's and SolidCraft's likenesses read them), not the original's 1385 faces.
 //!
-//! The hull is the reference's own 12 × 6 bicubic side net and its mirror image, sewn with a ruled
-//! transom and flat faces at the keel and at z = 30, its stem and the transom's corners rounded 2,
-//! and kept below the gunwale's band: between the sheer and 1.7 below (each turning from the ramp
+//! The hull is a natural cubic loft through four horizontal sketches, each a pair of mirrored
+//! splines closed by a straight transom. The stem and transom corners are rounded 2. The hull
+//! is kept below the gunwale's band: between the sheer and 1.7 below (each turning from the ramp
 //! into the bow's plane by the reference's own round), within its outline in plan aft stood
 //! upright and the reference's own outline at the bow (each side's own: the reference is not
 //! quite symmetric there), round the stem, stood square to the bow's plane. The deck well is cut
@@ -18,11 +18,10 @@
 //! hawse pipes are walled by the reference's own ruled nets; the transom's name plate is its
 //! face's cubic run across. The gunwale's outer top edge, its inner top edge and its
 //! outer underside edge are each rounded 0.2 all round, and its underside 0.2 into the hull. The
-//! well's floor is rounded 1 into its walls and the transom's inside, and the walls' creases are
-//! rounded 0.6 after the floor's rounds and the gunwale's inner top round, as the reference's
-//! are: each runs on down the crease between two of the floor's rounds and up the crease between
-//! two of the top's, where the well's corners were left sharp, and dies out at both ends. The
-//! lettering engraved in the keel is its own cubics; that inside the back wall, polygons within
+//! well's floor is rounded 1 into its walls and the transom's inside. The walls' creases are
+//! rounded 0.6 after the floor's rounds but before the gunwale's inner top round, so the
+//! smaller top round follows the rounded corners. The lettering engraved in the keel is
+//! its own cubics; that inside the back wall, polygons within
 //! 0.02 of its outlines; the name plate's, the reference's own outlines. Port's outer top round
 //! where the ramp turns into the bow is springrep's, against port's final side, where the
 //! reference's was made against an earlier one and cut by the final side afterwards.
@@ -34,7 +33,7 @@ use std::f64::consts::TAU;
 use springrep::blend::fillet;
 use springrep::boolean::{difference, difference_all, half_space, intersection, union, union_all};
 use springrep::geom::{BSpline, Curve, NurbsSurface};
-use springrep::loft::{Section, loft};
+use springrep::loft::{EndCondition, LoftOptions, Section, loft, loft_with};
 use springrep::math::{Frame, Vec2, Vec3};
 use springrep::primitive::{block, cylinder};
 use springrep::profile::{NamedSegment, Profile, ProfileLoop, Segment};
@@ -44,31 +43,24 @@ use springrep::topo::{Brep, EdgeId, FaceId};
 
 use crate::shared::{arc_to, at, e, frame};
 
-/// The hull's side: its net's rows from the stern to the stem, each the x and y of a pole at each
-/// of the heights `Z`, over the knots `UKNOTS` × `VKNOTS`.
+/// Horizontal half-sections at z = 0, 10, 20 and 30, each a cubic spline from stern to bow.
 #[rustfmt::skip]
-const Z: [f64; 6] = [0., 3.3126, 9.8611, 19.9995, 26.6694, 30.];
-#[rustfmt::skip]
-const NET: [[f64; 12]; 12] = [
-    [-25., 6.5, -26.5778, 8.1974, -29.6968, 11.553, -30.0748, 13.1068, -30.0249, 13.7025, -30., 14.],
-    [-16.6667, 7., -18.0325, 8.9167, -20.7326, 12.7056, -19.3327, 13.9865, -19.3331, 14.2178, -19.3333, 14.3333],
-    [-6.9503, 7.583, -9.028, 9.6452, -13.1354, 13.7218, -9.056, 14.8302, -9.1013, 14.7116, -9.1239, 14.6524],
-    [1.7017, 8.1021, 1.0378, 10.5289, -0.2746, 15.3264, 4.8956, 15.9701, 4.7809, 15.3798, 4.7236, 15.0851],
-    [3.2739, 7.9057, 3.0053, 10.3968, 2.4744, 15.3214, 7.7345, 15.8089, 7.5896, 15.1603, 7.5173, 14.8365],
-    [6.123, 7.1416, 6.7751, 9.5913, 8.064, 14.4341, 13.3223, 14.6503, 13.1236, 13.964, 13.0245, 13.6213],
-    [7.4037, 6.5734, 8.5783, 8.9173, 10.9001, 13.5508, 16.0694, 13.6522, 15.8475, 12.9868, 15.7367, 12.6545],
-    [9.7103, 5.1657, 11.9032, 7.0927, 16.238, 10.902, 21.1789, 10.875, 20.9598, 10.3203, 20.8505, 10.0433],
-    [10.7385, 4.3248, 13.4249, 5.9417, 18.7355, 9.138, 23.5392, 9.0965, 23.3467, 8.6314, 23.2506, 8.3992],
-    [12.5589, 2.3759, 16.0795, 3.2432, 23.0391, 4.9578, 27.6261, 4.9346, 27.5696, 4.6859, 27.5415, 4.5618],
-    [13.3526, 1.2664, 17.2123, 1.6959, 24.8424, 2.5449, 29.3513, 2.5527, 29.4046, 2.4304, 29.4311, 2.3694],
-    [14., 0., 18.1032, 0., 26.2144, 0., 30.684, 0., 30.8948, 0., 31., 0.],
+const PLANS: [[[f64; 2]; 12]; 4] = [
+    [[-25.0, 6.5], [-16.6667, 7.0], [-6.9503, 7.583], [1.7017, 8.1021], [3.2739, 7.9057], [6.123, 7.1416],
+     [7.4037, 6.5734], [9.7103, 5.1657], [10.7385, 4.3248], [12.5589, 2.3759], [13.3526, 1.2664], [14.0, 0.0]],
+    [[-29.0, 11.0], [-19.8333, 12.0], [-11.4332, 12.9164], [0.9321, 14.2653], [3.5057, 14.2025], [8.6506, 13.2887],
+     [11.2193, 12.4368], [16.0265, 9.9672], [18.2622, 8.3504], [22.126, 4.5352], [23.7522, 2.3389], [25.0, 0.0]],
+    [[-30.0, 13.0], [-19.5636, 13.8333], [-9.7399, 14.6177], [4.0145, 15.716], [6.831, 15.566], [12.4056, 14.4426],
+     [15.1616, 13.4687], [20.3095, 10.7404], [22.699, 8.9868], [26.8558, 4.8761], [28.6214, 2.5208], [30.0, 0.0]],
+    [[-30.0, 14.0], [-19.3333, 14.3333], [-9.1239, 14.6524], [4.7236, 15.0851], [7.5173, 14.8365], [13.0245, 13.6213],
+     [15.7367, 12.6545], [20.8505, 10.0433], [23.2506, 8.3992], [27.5415, 4.5618], [29.4311, 2.3694], [31.0, 0.0]],
 ];
 #[rustfmt::skip]
 const UKNOTS: [f64; 16] = [
     0., 0., 0., 0., 0.50521, 0.50521, 0.62891, 0.62891, 0.7526, 0.7526, 0.8763, 0.8763, 1., 1., 1., 1.,
 ];
-#[rustfmt::skip]
-const VKNOTS: [f64; 10] = [0., 0., 0., 0., 0.33886, 0.66986, 1., 1., 1., 1.];
+/// The four plans' stations along the loft. The well walls share the two interior stations.
+const STATIONS: [f64; 4] = [0., 0.33885526461, 0.669860758304, 1.];
 
 /// The deck well's starboard wall (y ≤ 0), its net from the stern to the stem, each row bottom
 /// to top; the port wall its mirror image.
@@ -79,7 +71,7 @@ const WELL_U: [f64; 20] = [0.040602827599, 0.040602827599, 0.040602827599, 0.040
     0.977861293688, 0.977861293688, 0.977861293688, 0.977861293688];
 #[rustfmt::skip]
 const WELL_V: [f64; 12] = [0.274351841444, 0.274351841444, 0.274351841444, 0.274351841444,
-    0.33885526461, 0.33885526461, 0.669860758304, 0.669860758304, 0.886231330491, 0.886231330491,
+    STATIONS[1], STATIONS[1], STATIONS[2], STATIONS[2], 0.886231330491, 0.886231330491,
     0.886231330491, 0.886231330491];
 #[rustfmt::skip]
 const WELL_NET: [[[f64; 3]; 8]; 16] = [
@@ -931,54 +923,24 @@ fn bow_outline() -> Result<Vec<NamedSegment>, String> {
     ])
 }
 
-/// The hull below z = 30: the side's net and its mirror image, sewn with a ruled transom between
-/// their sternmost rows and the flat faces their rims bound at the keel and at z = 30.
+/// The plans are equally spaced in height, but not in the loft's parameter.
 fn hull() -> Result<Brep, String> {
-    let side = |s: f64| -> Result<NurbsSurface, String> {
-        let ctrl = NET
-            .iter()
-            .flat_map(|row| (0..6).map(move |j| Vec3::new(row[2 * j], s * row[2 * j + 1], Z[j])));
-        NurbsSurface::new(
-            (3, 3),
-            (UKNOTS.to_vec(), VKNOTS.to_vec()),
-            (12, 6),
-            ctrl.collect(),
-            None,
-        )
-        .map_err(e)
-    };
-    let (port, starboard) = (side(1.)?, side(-1.)?);
-    let stern_row =
-        |s: f64| (0..6).map(move |j| Vec3::new(NET[0][2 * j], s * NET[0][2 * j + 1], Z[j]));
-    let transom = NurbsSurface::new(
-        (1, 3),
-        (vec![0., 0., 1., 1.], VKNOTS.to_vec()),
-        (2, 6),
-        stern_row(1.).chain(stern_row(-1.)).collect(),
-        None,
-    )
-    .map_err(e)?;
-    let mut pieces = vec![
-        Piece::whole(port.clone(), "port").map_err(e)?,
-        Piece::whole(starboard.clone(), "starboard").map_err(e)?,
-        Piece::whole(transom, "transom").map_err(e)?,
-    ];
-    for (v, j, name) in [(0., 0, "keel"), (1., 5, "top")] {
-        let rim = |s: &NurbsSurface| Curve::Nurbs(Box::new(s.iso_curve(false, v)));
-        let aft = |s: f64| Vec3::new(NET[0][2 * j], s * NET[0][2 * j + 1], Z[j]);
-        pieces.push(
-            Piece::planar(
-                vec![vec![
-                    Span::new(rim(&port), 0., 1.),
-                    Span::new(rim(&starboard), 1., 0.),
-                    Span::line(aft(-1.), aft(1.)).map_err(e)?,
-                ]],
-                name,
-            )
-            .map_err(e)?,
-        );
+    let mut sections = Vec::new();
+    for (i, plan) in PLANS.iter().enumerate() {
+        let [x, y] = plan[0];
+        let outline = vec![
+            cubic(plan, &UKNOTS, true, false, "starboard")?,
+            cubic(plan, &UKNOTS, false, true, "port")?,
+            NamedSegment::line(v2([x, y]), v2([x, -y]), "transom"),
+        ];
+        let plane = at([0., 0., 10. * i as f64]);
+        sections.push(Section::new(Profile::outline(outline), plane));
     }
-    let hull = sew(&pieces, 0., "hull").map_err(e)?;
+    let options = LoftOptions::default()
+        .start(EndCondition::Natural)
+        .end(EndCondition::Natural)
+        .parameters(STATIONS.to_vec());
+    let hull = loft_with(&sections, None, false, &options, "hull").map_err(e)?;
     let corners = [
         ("hull.transom", "hull.port"),
         ("hull.transom", "hull.starboard"),
@@ -1131,24 +1093,16 @@ fn well() -> Result<Brep, String> {
     )
     .map_err(e)?;
     let cavity = intersection(&cavity, &wall(-1., 0.85, 1.7)?).map_err(e)?;
-    // the deck's floor rounded 1 into the ramp and the ramp 1 into the bow's floor, before the well
-    // is cut (springrep's fillet refuses the edges once they end on the walls' nets): the edges
-    // where they meet run across through the deck's corners between them
-    let deck = across(outline(&DECK), 20.)?;
-    let floor: Vec<_> = deck
-        .edge_ids()
-        .filter(|&k| {
-            let edge = deck.edge(k);
-            DECK[1..3].iter().any(|&([x, z], _)| {
-                [edge.start, edge.end].iter().all(|&v| {
-                    let p = deck.vertex(v).point;
-                    (p.x - x).abs() < 1e-9 && (p.z - z).abs() < 1e-9
-                })
-            })
-        })
-        .collect();
-    let deck = springrep::blend::fillet_edges(&deck, &floor, 1., "round").map_err(e)?;
-    let mut cavity = intersection(&cavity, &deck).map_err(e)?;
+    // Trim the deck to the well, then round both ends of the ramp into the flats.
+    // Each round ends on the two spline walls.
+    let cavity = intersection(&cavity, &across(outline(&DECK), 20.)?).map_err(e)?;
+    let floor = edges_where(&cavity, |sides| {
+        sides.iter().all(|s| s.is("across", Some("side")))
+    });
+    if floor.len() != 2 {
+        return Err(format!("expected two deck creases, found {}", floor.len()));
+    }
+    let mut cavity = springrep::blend::fillet_edges(&cavity, &floor, 1., "round").map_err(e)?;
     // the hawse pipes' bores cut before the floor is rounded, as the reference's are: where a bore
     // takes the wall away, the reference's round rides the bore's rim (springrep's rolls as if the
     // wall ran on, and the bore trims it)
@@ -1160,22 +1114,18 @@ fn well() -> Result<Brep, String> {
     // as it, and at each corner the two rounds run on into each other's walls, meeting in a crease
     let rim = floor_rim(&cavity);
     let well = springrep::blend::fillet_edges(&cavity, &rim, 1., "floor").map_err(e)?;
-    // (the corners' creases are rounded in the boat, once the gunwale's inner top is)
+    // The corners' creases are rounded in the boat once this well is cut.
     Ok(well)
 }
 
-/// The well's corner creases in the boat, once its floor and the gunwale's inner top are rounded:
-/// where two of its walls, the transom's inside, the floor's rounds and the top's meet at an
-/// angle (the walls' corners, and the creases the floor's rounds and the top's make with each
-/// other and with the walls at each corner), not where a round meets its own wall or its own
-/// next piece tangentially.
+/// The corners between the well's walls and the transom, including their continuations
+/// between the floor rounds. Skip tangential joins between a round and its wall.
 fn corner_creases(b: &Brep) -> Vec<EdgeId> {
     let side = |s: &Side| {
         s.is("starboard", Some("face"))
             || s.is("port", Some("face"))
             || s.is("across", Some("transom"))
             || s.is("floor", None)
-            || s.is("inner", None)
     };
     edges_where(b, |[p, q]| side(&p) && side(&q) && p.normal().cross(q.normal()).norm() > 1e-3)
 }
@@ -1627,7 +1577,7 @@ fn rounded(
     .map_err(e)
 }
 
-pub fn build() -> Result<Brep, String> {
+fn banded_hull() -> Result<Brep, String> {
     // the hull under the band, and the band: between the sheer and its underside, within its
     // outline in plan aft stood upright and its outline at the bow stood square to the bow's plane
     let mut below = UNDER.to_vec();
@@ -1670,10 +1620,24 @@ pub fn build() -> Result<Brep, String> {
         &band,
     )
     .map_err(e)?;
-    // the gunwale's underside rounded 0.2 into the hull, then the well cut
+    // the gunwale's underside rounded 0.2 into the hull
     let under = gunwale_under(&boat);
-    let boat = springrep::blend::fillet_edges(&boat, &under, 0.2, "under").map_err(e)?;
-    let boat = difference(&boat, &well()?).map_err(e)?;
+    springrep::blend::fillet_edges(&boat, &under, 0.2, "under").map_err(e)
+}
+
+pub fn build() -> Result<Brep, String> {
+    // The outside and the well cutter are independent until the cut.
+    let (hull, cutter) = std::thread::scope(|scope| {
+        let cutter = scope.spawn(well);
+        (banded_hull(), cutter.join().expect("well construction panicked"))
+    });
+    let boat = difference(&hull?, &cutter?).map_err(e)?;
+    // Round the walls first so the larger round need not run up the crease
+    // between two smaller rounds at the gunwale.
+    let creases = corner_creases(&boat);
+    let boat = springrep::blend::fillet_edges(&boat, &creases, 0.6, "crease").map_err(e)?;
+    let inner = inner_top(&boat);
+    let boat = springrep::blend::fillet_edges(&boat, &inner, 0.2, "inner").map_err(e)?;
     // the wheelhouse: its walls, less its room and the room's upper part over the console
     let room = |front: f64, floor: f64| {
         let mut planes = ROOM.to_vec();
@@ -1750,15 +1714,6 @@ pub fn build() -> Result<Brep, String> {
         6.,
         0.5,
     )?;
-    // the gunwale's inner top edge rounded 0.2 all round, where its top meets the well's walls,
-    // creases and transom, before the rod holder stands through it
-    let inner = inner_top(&boat);
-    let boat = springrep::blend::fillet_edges(&boat, &inner, 0.2, "inner").map_err(e)?;
-    // the well's corners' creases rounded 0.6, as the reference's are after its floor's rounds and
-    // its top's: each round runs down the crease between two of the floor's rounds and up the
-    // crease between two of the top's, and dies out at both ends
-    let creases = corner_creases(&boat);
-    let boat = springrep::blend::fillet_edges(&boat, &creases, 0.6, "crease").map_err(e)?;
     // the gunwale's outer underside edge rounded 0.2 all round, where its underside meets its
     // outer side: past the slight corners where that side turns from upright to the bow's lean
     let outer = gunwale_outer_under(&boat);
