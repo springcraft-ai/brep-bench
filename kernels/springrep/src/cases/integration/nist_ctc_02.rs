@@ -480,71 +480,11 @@ fn foot_outline() -> Vec<Vec2> {
 
 /// The recess's cutter: 45 in from the foot's sides on its face, z = −360, its corners R8 there,
 /// its walls drafted 3° up to its floor at z = −330, and rounded into the floor R8.
-///
-/// Workaround: springrep refuses the floor's round over the corners ("a blend about a circular
-/// edge that reaches past its axis"): drafted, the corners' cones are R6.43 at the floor, under
-/// the round's R8. So the cutter's rim is built from its section square to a side (the drafted
-/// wall, the R8 arc and the floor), swept along each side of the line of the corners' axes and
-/// turned about each corner's axis, which is the round run on past its axis as the reference
-/// has it, all but a point at the axis; inside each corner, where the two sides' rounds cross,
-/// the cutter is the sharp-cornered one with its floor rounded, which springrep makes.
 fn recess() -> Result<Brep, String> {
-    let (s3, c3) = 3f64.to_radians().sin_cos();
-    let t3 = s3 / c3;
-    // the section, u in from the line of the corners' axes and v up: the wall 8 out at z = −360,
-    // the round's centre 8 under the floor and 8 off the wall
-    let uc = 8. / c3 + 22. * t3 - 8.;
-    let touch = p(uc - 8. * c3, -338. + 8. * s3);
-    let foot = -8. - 10. * t3;
-    let section = Profile::outline(vec![
-        NamedSegment::line(p(20., -370.), p(20., -330.), "inside"),
-        NamedSegment::line(p(20., -330.), p(uc, -330.), "floor"),
-        arc_to(p(uc, -338.), p(uc, -330.), touch, true, "round"),
-        NamedSegment::line(touch, p(foot, -370.), "wall"),
-        NamedSegment::line(p(foot, -370.), p(20., -370.), "under"),
-    ]);
-    // its part outside a corner's axis, turned about it, the arc stopped 0.2 under the floor,
-    // 0.61 from the axis, rather than run up to the axis in a point
-    let cap = -330.2;
-    let reach = uc - (64. - (cap + 338f64).powi(2)).sqrt();
-    let outside = Profile::outline(vec![
-        NamedSegment::line(p(0., -370.), p(0., cap), "axis"),
-        NamedSegment::line(p(0., cap), p(reach, cap), "floor"),
-        arc_to(p(uc, -338.), p(reach, cap), touch, true, "round"),
-        NamedSegment::line(touch, p(foot, -370.), "wall"),
-        NamedSegment::line(p(foot, -370.), p(0., -370.), "under"),
-    ]);
-    let axes = inset(&foot_outline(), 53.);
-    let mut pieces = Vec::new();
-    for i in 0..6 {
-        let (a, b, c) = (axes[(i + 5) % 6], axes[i], axes[(i + 1) % 6]);
-        let heading = |d: Vec2| {
-            let d = Vec3::new(d.x, d.y, 0.);
-            Frame::new(Vec3::new(b.x, b.y, 0.), d, Vec3::Z.cross(d)).map_err(e)
-        };
-        pieces.push(extrude(&section, &heading(c - b)?, (c - b).norm(), "recess").map_err(e)?);
-        let turn = (b - a).cross(c - b).atan2((b - a).dot(c - b));
-        let corner = revolve(
-            &outside,
-            &heading(b - a)?,
-            Vec3::new(b.x, b.y, 0.),
-            Vec3::Z,
-            turn,
-            "recess",
-        )
-        .map_err(|x| format!("recess corner: {}", e(x)))?;
-        pieces.push(corner);
-    }
-    let core = Profile::polygon(&inset(&foot_outline(), 60.), &["core"; 6]);
-    pieces.push(extrude(&core, &at([0., 0., -370.]), 40., "recess").map_err(e)?);
-    let swept =
-        union_all(&pieces.iter().collect::<Vec<_>>()).map_err(|x| format!("recess: {}", e(x)))?;
-    let sharp = Profile::polygon(&inset(&foot_outline(), 45.), &["side"; 6]);
-    let sharp = extrude(&sharp, &at([0., 0., -370.]), 40., "recess").map_err(e)?;
-    let sharp = draft_down(&sharp, &["recess.side"], -360., -3.)?;
-    let sharp = fillet(&sharp, &[("recess.end", "recess.side")], 8., "recess_round")
-        .map_err(|x| format!("recess floor: {}", e(x)))?;
-    intersection(&sharp, &swept).map_err(|x| format!("recess: {}", e(x)))
+    let profile = rounded(&inset(&foot_outline(), 45.), 8.);
+    let tool = extrude(&profile, &at([0., 0., -370.]), 40., "recess").map_err(e)?;
+    let tool = draft_down(&tool, &["recess.side"], -360., -3.)?;
+    fillet(&tool, &[("recess.end", "recess.side")], 8., "recess_round").map_err(e)
 }
 
 /// The anticlockwise convex polygon `pts` with its corners rounded `r`.
