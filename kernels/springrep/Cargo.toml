@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 # Preview native lofts, offsets, floor fillets (#590) and elliptic drafts (#593).
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "013051b0ca41d6de0e3f2ca0cc1cdd5d5e5d5dce" }
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "a54b19d4b3c6baeb05da343842c943c7e4275748" }
 
 [profile.release]
 debug = 0
