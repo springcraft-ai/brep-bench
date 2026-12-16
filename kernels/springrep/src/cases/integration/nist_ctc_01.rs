@@ -8,7 +8,7 @@
 //! points into the front face.
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use springrep::blend::{EdgeName, Edges, FilletCorner, FilletOptions, Radius, chamfer, fillet_with};
+use springrep::blend::{EdgeName, chamfer, fillet, fillet_named};
 use springrep::boolean::{difference, union};
 use springrep::math::Vec2;
 use springrep::primitive::{cone, cylinder};
@@ -259,12 +259,9 @@ pub fn build() -> Result<Brep, String> {
     }
     let rim = [("hex.end", "hex.side")];
     body = chamfer(&body, &rim, 5., "hex_top").map_err(e)?;
-    // At both roots the rounds meet in a crease rather than swinging round the uprights.
-    let mitre = FilletOptions::default().corner(FilletCorner::Mitre);
-    let foot = [EdgeName { a: "hex.side", b: "plate.end", exact: true }];
-    let body = fillet_with(&body, Edges::Names(&foot), Radius::Constant(5.), &mitre, "hex_foot")
-        .map_err(e)?;
+    // The rounds at both roots meet in miters.
+    let body = fillet(&body, &[("hex.side", "plate.end")], 5., "hex_foot").map_err(e)?;
     // Only the lugs' own faces, not the plate's edges on the same planes.
     let roots = ["lug.inner", "lug.cut"].map(|a| EdgeName { a, b: "plate.start", exact: true });
-    fillet_with(&body, Edges::Names(&roots), Radius::Constant(10.), &mitre, "lug_root").map_err(e)
+    fillet_named(&body, &roots, 10., "lug_root").map_err(e)
 }
