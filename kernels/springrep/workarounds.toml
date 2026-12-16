@@ -3,7 +3,6 @@
 "cnc/pocket-with-an-island" = "no sweep of a solid along a chain of moves"
 "fillet/pocket-floor-round-eased-through-tighter-corners" = "no piecewise radius law for circular sections around a closed chain: the rim is rounded at the corners' 4 and each half side's wider round added as an L-shaped bar rounded by fillet_variable_section"
 "integration/benchy" = "the floor fillet refuses the dense inward hull offset: the offset is reinterpolated with fewer spline spans before rounding"
-"integration/nist-ctc-02" = "drafting an extruded ellipse is unsupported so the side pads are ruled lofts between measured spline profiles"
 "scale/spline-bar-screwed-through-rod-ten-times-larger" = "no sweep of the whole tool: the tool is cut to the rod's reach before the sweep"
 "swept/ball-along-spline-groove" = "its sweep of a solid declines it"
 "swept/bar-turned-facing-the-axis" = "its sweep of a solid declines it"
