@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 # Preview the native loft and root fillets until they ship in a release.
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "d34b1edaadb8c4dd4b98a9c791b873d5eb95c51f" }
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "aa2828eae86a88cfdbbc64bf82269611c21c0509" }
 
 [profile.release]
 debug = 0
