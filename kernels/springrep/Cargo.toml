@@ -7,8 +7,8 @@ description = "The brep-bench runner for springrep: one springrep program per ca
 publish = false
 
 [dependencies]
-# Preview native lofts, offsets, floor fillets (#590) and elliptic drafts (#593).
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "a54b19d4b3c6baeb05da343842c943c7e4275748" }
+# Preview floor fillets (#590), elliptic drafts (#593) and compact spline offsets (#597).
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "2e6aeab85d82a919b416f6058043773419fca987" }
 
 [profile.release]
 debug = 0

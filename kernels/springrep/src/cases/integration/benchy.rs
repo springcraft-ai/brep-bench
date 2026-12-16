@@ -33,7 +33,7 @@ use std::f64::consts::TAU;
 
 use springrep::blend::fillet;
 use springrep::boolean::{difference, difference_all, half_space, intersection, union, union_all};
-use springrep::geom::{BSpline, Curve, NurbsSurface};
+use springrep::geom::{BSpline, Curve, NurbsSurface, Surface};
 use springrep::loft::{EndCondition, LoftOptions, Section, loft, loft_with};
 use springrep::math::{Frame, Vec2, Vec3};
 use springrep::primitive::{block, cylinder};
@@ -859,55 +859,22 @@ fn lofted() -> Result<Brep, String> {
     loft_with(&sections, None, false, &options, "hull").map_err(e)
 }
 
-fn hull() -> Result<Brep, String> {
-    let hull = lofted()?;
+fn hull(raw: &Brep) -> Result<Brep, String> {
     let corners = [
         ("hull.transom", "hull.port"),
         ("hull.transom", "hull.starboard"),
         ("hull.port", "hull.starboard"),
     ];
-    fillet(&hull, &corners, 2., "round").map_err(e)
+    fillet(raw, &corners, 2., "round").map_err(e)
 }
 
-/// Offset the unrounded starboard side along its normals. Interpolate just
-/// the needed rectangle in the loft's parameters, first along v, then u.
-/// The full offset's dense knot grid defeats the rolling floor fillet.
-fn offset_patch(
-    distance: f64,
-    u: (f64, f64, usize),
-    v: (f64, f64, usize),
-) -> Result<NurbsSurface, String> {
-    let hull = lofted()?;
-    let faces = springrep::pick::faces_named(&hull, "hull.starboard");
-    let side = *faces.first().ok_or("missing starboard loft face")?;
-    let sheet = springrep::sheet::from_faces(&hull, &[side]).map_err(e)?;
-    let moved = springrep::sheet::offset(&sheet, distance, "offset").map_err(e)?;
+fn offset_side(side: &Brep, distance: f64) -> Result<NurbsSurface, String> {
+    let moved = springrep::sheet::offset(side, distance, "offset").map_err(e)?;
     let id = moved.face_ids().next().ok_or("empty hull offset")?;
-    let face = &moved.face(id).surface;
-    let stations = |(a, b, count): (f64, f64, usize)| {
-        (0..=count)
-            .map(|i| a + (b - a) * i as f64 / count as f64)
-            .collect::<Vec<_>>()
+    let Surface::Nurbs(net) = &moved.face(id).surface else {
+        return Err("expected a spline hull offset".into());
     };
-    let (us, vs) = (stations(u), stations(v));
-    let mut points: Vec<Vec<Vec3>> = us
-        .iter()
-        .map(|&x| vs.iter().map(|&y| face.eval(x, y)).collect())
-        .collect();
-    let mut knots = [Vec::new(), Vec::new()];
-    for (k, params) in [(1, &vs), (0, &us)] {
-        let curves = points
-            .iter()
-            .map(|row| BSpline::interpolate_at(row, params).map_err(e))
-            .collect::<Result<Vec<_>, _>>()?;
-        knots[k] = curves[0].knots().to_vec();
-        points = (0..params.len())
-            .map(|i| curves.iter().map(|c| c.control_points()[i]).collect())
-            .collect();
-    }
-    let [ku, kv] = knots;
-    let poles = points.into_iter().flatten().collect();
-    NurbsSurface::new((3, 3), (ku, kv), (us.len(), vs.len()), poles, None).map_err(e)
+    Ok((**net).clone())
 }
 
 fn reflected(net: &NurbsSurface, sign: f64) -> Result<NurbsSurface, String> {
@@ -920,12 +887,13 @@ fn reflected(net: &NurbsSurface, sign: f64) -> Result<NurbsSurface, String> {
 }
 
 /// Cut the deck well between the inward offsets and above the deck.
-fn well() -> Result<Brep, String> {
-    let offset = offset_patch(-2., (0., 1., 96), (0.2, 0.98, 36))?;
+fn well(side: &Brep) -> Result<Brep, String> {
+    let offset = offset_side(side, -2.)?;
     let wall = |s: f64| {
         let net = reflected(&offset, s)?;
         under_net(
             &net,
+            ((0., 1.), (0.2, 0.98)),
             Vec3::Y * s,
             Vec3::Y * (20. * s),
             if s < 0. { "port" } else { "starboard" },
@@ -1259,13 +1227,19 @@ fn chimney() -> Result<Brep, String> {
     .map_err(e)
 }
 
-/// The solid under a bicubic net `face`, down along `t` to the plane square to it through `base`:
-/// the net, a wall ruled along `t` from each of its edges, and the flat face they bound there.
-fn under_net(face: &NurbsSurface, t: Vec3, base: Vec3, feature: &str) -> Result<Brep, String> {
-    let ((u0, u1), (v0, v1)) = face.domain();
-    let mut pieces = vec![Piece::whole(face.clone(), "face").map_err(e)?];
+/// The offset between four isoparametric curves, closed down along `t`
+/// to the plane normal to it through `base`.
+fn under_net(
+    face: &NurbsSurface,
+    ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
+    t: Vec3,
+    base: Vec3,
+    feature: &str,
+) -> Result<Brep, String> {
+    let mut pieces = Vec::new();
+    let mut rim = Vec::new();
     let mut floor = Vec::new();
-    // round the net's edges as Piece::whole goes round them
+    let down = |p: Vec3| p + t * (base - p).dot(t);
     for (along_v, at, from, to) in [
         (false, v0, u0, u1),
         (true, u1, v0, v1),
@@ -1273,20 +1247,42 @@ fn under_net(face: &NurbsSurface, t: Vec3, base: Vec3, feature: &str) -> Result<
         (true, u0, v1, v0),
     ] {
         let edge = face.iso_curve(along_v, at);
+        let (a, b) = (edge.eval(from), edge.eval(to));
         let poles = edge.control_points();
-        let down: Vec<Vec3> = poles.iter().map(|&p| p + t * (base - p).dot(t)).collect();
-        let knots = edge.knots().to_vec();
-        let n = poles.len();
-        let ctrl = poles.iter().chain(&down).copied().collect();
-        let wall = NurbsSurface::new((1, 3), (vec![0., 0., 1., 1.], knots), (2, n), ctrl, None)
-            .map_err(e)?;
-        pieces.push(Piece::whole(wall.clone(), "wall").map_err(e)?);
-        floor.push(Span::new(
-            Curve::Nurbs(Box::new(wall.iso_curve(true, 1.))),
-            from,
-            to,
+        let ctrl = poles
+            .iter()
+            .copied()
+            .chain(poles.iter().copied().map(down))
+            .collect();
+        let wall = NurbsSurface::new(
+            (1, edge.degree()),
+            (vec![0., 0., 1., 1.], edge.knots().to_vec()),
+            (2, poles.len()),
+            ctrl,
+            None,
+        )
+        .map_err(e)?;
+        let low = Curve::Nurbs(Box::new(wall.iso_curve(true, 1.)));
+        let high = Curve::Nurbs(Box::new(edge));
+        let sides = vec![
+            Span::new(high.clone(), from, to),
+            Span::line(b, down(b)).map_err(e)?,
+            Span::new(low.clone(), to, from),
+            Span::line(down(a), a).map_err(e)?,
+        ];
+        pieces.push(Piece::bounded(
+            Surface::Nurbs(Box::new(wall)),
+            vec![sides],
+            "wall",
         ));
+        rim.push(Span::new(high, from, to));
+        floor.push(Span::new(low, from, to));
     }
+    pieces.push(Piece::bounded(
+        Surface::Nurbs(Box::new(face.clone())),
+        vec![rim],
+        "face",
+    ));
     pieces.push(Piece::planar(vec![floor], "floor").map_err(e)?);
     sew(&pieces, 0., feature).map_err(e)
 }
@@ -1294,16 +1290,16 @@ fn under_net(face: &NurbsSurface, t: Vec3, base: Vec3, feature: &str) -> Result<
 /// The rings round the hawse pipes: each within its wall, every ruling run on along itself out
 /// past the ring's face and in past the hull, the tube closed at each end by a cone of the end's
 /// poles to their centre; and under the ring's face, stood down along the mean ruling.
-fn hawse_rings() -> Result<Vec<Brep>, String> {
+fn hawse_rings(side: &Brep) -> Result<Vec<Brep>, String> {
     let mut rings = Vec::new();
     // A patch just wider than the ring, extended past the ends of its rulings.
-    let patch = offset_patch(0.3, (0.849, 0.937, 10), (0.595, 0.79, 10))?;
+    let patch = offset_side(side, 0.3)?;
     for s in [1., -1.] {
         let mirror = |[x, y, z]: [f64; 3]| Vec3::new(x, -s * y, z);
         let face = reflected(&patch, -s)?;
         let t = mirror(RING_RULING);
         let base = mirror(RING_RIM.0[0]) + t * 1.5;
-        let under = under_net(&face, t, base, "under")?;
+        let under = under_net(&face, ((0.849, 0.937), (0.595, 0.79)), t, base, "under")?;
         // the wall's two pieces, each ruling from a ring's length out past the face to eight in
         let ends = |rim: &[[f64; 3]], wall: &[[f64; 3]], at: f64| -> Vec<Vec3> {
             rim.iter()
@@ -1434,7 +1430,7 @@ fn rounded(
     .map_err(e)
 }
 
-fn banded_hull() -> Result<Brep, String> {
+fn banded_hull(raw: &Brep) -> Result<Brep, String> {
     // the hull under the band, and the band: between the sheer and its underside, within its
     // outline in plan aft stood upright and its outline at the bow stood square to the bow's plane
     let mut below = UNDER.to_vec();
@@ -1473,7 +1469,7 @@ fn banded_hull() -> Result<Brep, String> {
     let band =
         intersection(&across(side, 20.)?, &intersection(&plan, &bow).map_err(e)?).map_err(e)?;
     let boat = union(
-        &intersection(&hull()?, &across(outline(&below), 20.)?).map_err(e)?,
+        &intersection(&hull(raw)?, &across(outline(&below), 20.)?).map_err(e)?,
         &band,
     )
     .map_err(e)?;
@@ -1483,10 +1479,15 @@ fn banded_hull() -> Result<Brep, String> {
 }
 
 pub fn build() -> Result<Brep, String> {
+    // Both offsets follow the same side of the loft before its corners are rounded.
+    let raw = lofted()?;
+    let faces = springrep::pick::faces_named(&raw, "hull.starboard");
+    let starboard = *faces.first().ok_or("missing starboard loft face")?;
+    let side = springrep::sheet::from_faces(&raw, &[starboard]).map_err(e)?;
     // The outside and the well cutter are independent until the cut.
     let (hull, cutter) = std::thread::scope(|scope| {
-        let cutter = scope.spawn(well);
-        (banded_hull(), cutter.join().expect("well construction panicked"))
+        let cutter = scope.spawn(|| well(&side));
+        (banded_hull(&raw), cutter.join().expect("well construction panicked"))
     });
     let boat = difference(&hull?, &cutter?).map_err(e)?;
     // Round the walls first so the larger round need not run up the crease
@@ -1584,7 +1585,7 @@ pub fn build() -> Result<Brep, String> {
         let (jambs, arch) = arched(frame, [2.17, 6.0057 * s, 27.4935], along, 6.)?;
         stack.push(union(&jambs, &intersection(&arch, &slab).map_err(e)?).map_err(e)?);
     }
-    stack.extend(hawse_rings()?);
+    stack.extend(hawse_rings(&side)?);
     // the front window's frame: 1.5 round the window, 0.3 proud of the wall, square to it
     let front = [C45, 0., -S45];
     stack.push(rounded(
