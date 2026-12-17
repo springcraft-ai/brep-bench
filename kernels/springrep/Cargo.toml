@@ -7,8 +7,8 @@ description = "The brep-bench runner for springrep: one springrep program per ca
 publish = false
 
 [dependencies]
-# Preview blends and face offsets across openings (springrep#611 and #613).
-springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "46ac48372925d77454801ede2604344d83fac977" }
+# Preview native solid sweeps of spheres along curves (springrep#640).
+springrep = { git = "https://github.com/springcraft-ai/springrep", rev = "9ac4462f5ec090b8e591a6b7c3d7d91fc7309bf1" }
 
 [profile.release]
 debug = 0
